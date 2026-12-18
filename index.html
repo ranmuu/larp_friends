@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <title>larp friends ✿</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -22,14 +22,41 @@
 
   #hud { position: fixed; top: 16px; left: 16px; padding: 6px 14px 4px; font-size: 22px; line-height: 1.15; pointer-events: none; }
   #hud span { font-weight: 700; }
+  #topControls { position: fixed; top: 16px; right: 16px; display: flex; align-items: center; gap: 12px; z-index: 4; }
   #help {
     position: fixed; right: 14px; bottom: 10px; font-size: 18px; line-height: 1.15; text-align: right;
     color: #7a6488; text-shadow: 0 1px 0 #fff; pointer-events: none;
   }
-  #mute { position: fixed; top: 16px; right: 16px; padding: 2px 10px 0; font-size: 20px; cursor: pointer; }
-  #dexBtn { position: fixed; top: 16px; right: 96px; padding: 2px 10px 0; font-size: 20px; cursor: pointer; }
-  #friendBtn { position: fixed; top: 16px; right: 190px; padding: 2px 10px 0; font: inherit; font-size: 20px; cursor: pointer; }
-  @media (max-width: 520px) { #friendBtn { top: 58px; right: 16px; } }
+  #mute, #dexBtn, #friendBtn { position: static; padding: 2px 10px 0; font-size: 20px; cursor: pointer; }
+  #friendBtn { font: inherit; font-size: 20px; }
+  .mobile-help { display: none; }
+
+  @media (max-width: 600px) {
+    #hud {
+      top: calc(env(safe-area-inset-top, 0px) + 8px); left: 8px; right: 8px;
+      padding: 4px 6px 3px; font-size: clamp(14px, 3.8vw, 18px); line-height: 1.1; text-align: center;
+      white-space: nowrap;
+    }
+    #topControls {
+      top: calc(env(safe-area-inset-top, 0px) + 48px); left: 8px; right: 8px;
+      justify-content: center; gap: 6px;
+    }
+    #topControls > * { padding: 2px 7px 0; font-size: clamp(14px, 4vw, 17px); white-space: nowrap; }
+    #friendBtn { font-size: clamp(14px, 4vw, 17px); }
+    #help {
+      left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 5px);
+      font-size: 13px; line-height: 1.1; text-align: center;
+    }
+    .desktop-help { display: none; }
+    .mobile-help { display: inline; }
+    #dialog {
+      bottom: calc(env(safe-area-inset-bottom, 0px) + 40px); width: calc(100vw - 16px);
+      min-height: 0; padding: 11px 14px; font-size: clamp(18px, 5vw, 22px);
+    }
+    #dialog .name { top: -21px; font-size: 18px; }
+    #prompt { max-width: calc(100vw - 16px); white-space: normal; font-size: 18px; }
+    .bubble { font-size: 18px; }
+  }
 
   /* pet book */
   #dex { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 6;
@@ -96,10 +123,12 @@
 </head>
 <body>
 <div id="hud" class="box">🐾 <span id="following">0</span> following &nbsp; 🏠 <span id="housed">0</span> home &nbsp; ✿ <span id="treats">0</span></div>
-<div id="mute" class="box" title="sound on/off (M)">♪ on</div>
-<div id="dexBtn" class="box" title="pet book (C)">📖 pets</div>
-<button id="friendBtn" class="box" type="button" aria-pressed="false" title="Point towards a friend you have not met yet">🧭 find friends</button>
-<div id="help">WASD / arrows: walk · Shift: run · C: pet book<br />E / Space: say hi, give treats &amp; house friends<br />click or tap: walk there · scroll: zoom</div>
+<div id="topControls">
+  <button id="friendBtn" class="box" type="button" aria-pressed="false" title="Point towards a friend you have not met yet">🧭 find friends</button>
+  <div id="dexBtn" class="box" title="pet book (C)">📖 pets</div>
+  <div id="mute" class="box" title="sound on/off (M)">♪ on</div>
+</div>
+<div id="help"><span class="desktop-help">WASD / arrows: walk · Shift: run · C: pet book<br />E / Space: say hi, give treats &amp; house friends<br />click or tap: walk there · scroll: zoom</span><span class="mobile-help">tap to walk · tap prompt to interact · pinch to zoom</span></div>
 <div id="homeArrow"><div class="badge"><span class="icon">🏠</span><div class="orbit"><div class="tip"></div></div></div><div class="dist"></div></div>
 <div id="dex"><div class="panel box">
   <div class="head"><span>📖 pet book <small id="dexCount"></small></span><span id="dexClose" class="close" title="close (C / Esc)">✕</span></div>
@@ -3497,7 +3526,8 @@ function updateHomeArrow() {
   dx /= L; dy /= L;
   // slide along the screen edge, inset enough to stay clear of the HUD, the buttons and the help text
   const W = window.innerWidth, H = window.innerHeight, cx = W / 2, cy = H / 2;
-  const left = 60, right = W - 60, top = Math.min(112, cy - 10), bottom = Math.max(H - 112, cy + 10);
+  const edge = W < 600 ? 46 : 60, reserveBottom = W < 600 ? 154 : 112;
+  const left = edge, right = W - edge, top = Math.min(112, cy - 10), bottom = Math.max(H - reserveBottom, cy + 10);
   let k = Infinity;
   if (dx > 1e-4) k = Math.min(k, (right - cx) / dx); else if (dx < -1e-4) k = Math.min(k, (left - cx) / dx);
   if (dy > 1e-4) k = Math.min(k, (cy - top) / dy); else if (dy < -1e-4) k = Math.min(k, (cy - bottom) / dy);
@@ -3553,6 +3583,43 @@ markerMesh.rotation.x = -Math.PI / 2;
 markerMesh.visible = false;
 scene.add(markerMesh);
 let markerT = 0;
+const touchPoints = new Map();
+let pinchStart = null;
+function rememberTouch(e) {
+  if (e.pointerType !== 'touch') return false;
+  touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touchPoints.size === 2) {
+    const [a, b] = Array.from(touchPoints.values());
+    pinchStart = { distance: Math.hypot(a.x - b.x, a.y - b.y), dist: cam.dist };
+    P.moveTarget = null;
+    P.pendingInteract = null;
+    P.pendingHouse = null;
+    P.pendingDoor = false;
+    markerMesh.visible = false;
+    markerT = 0;
+  }
+  return touchPoints.size > 1;
+}
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!touchPoints.has(e.pointerId)) return;
+  touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touchPoints.size < 2 || !pinchStart) return;
+  const [a, b] = Array.from(touchPoints.values());
+  const distance = Math.hypot(a.x - b.x, a.y - b.y);
+  if (distance > 0) cam.dist = clamp(pinchStart.dist * pinchStart.distance / distance, 7, 22);
+  e.preventDefault();
+}, { passive: false });
+function forgetTouch(e) {
+  if (!touchPoints.delete(e.pointerId)) return;
+  pinchStart = null;
+  if (touchPoints.size === 2) {
+    const [a, b] = Array.from(touchPoints.values());
+    pinchStart = { distance: Math.hypot(a.x - b.x, a.y - b.y), dist: cam.dist };
+  }
+}
+window.addEventListener('pointerup', forgetTouch);
+window.addEventListener('pointercancel', forgetTouch);
+window.addEventListener('blur', () => { touchPoints.clear(); pinchStart = null; });
 function updateMarker(dt) {
   if (markerT <= 0) return;
   markerT -= dt;
@@ -3574,6 +3641,8 @@ function groundPoint(x, y) {
   return p;
 }
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  const pinching = e.pointerType === 'touch' && rememberTouch(e);
+  if (pinching) { e.preventDefault(); return; }
   if (!started) { startGame(); return; }
   // tapping a species room (when you have a matching follower) walks you over to drop it off
   for (const k of houseNooks) {
