@@ -28,6 +28,8 @@
   }
   #mute { position: fixed; top: 16px; right: 16px; padding: 2px 10px 0; font-size: 20px; cursor: pointer; }
   #dexBtn { position: fixed; top: 16px; right: 96px; padding: 2px 10px 0; font-size: 20px; cursor: pointer; }
+  #friendBtn { position: fixed; top: 16px; right: 190px; padding: 2px 10px 0; font: inherit; font-size: 20px; cursor: pointer; }
+  @media (max-width: 520px) { #friendBtn { top: 58px; right: 16px; } }
 
   /* pet book */
   #dex { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 6;
@@ -96,8 +98,9 @@
 <div id="hud" class="box">🐾 <span id="following">0</span> following &nbsp; 🏠 <span id="housed">0</span> home &nbsp; ✿ <span id="treats">0</span></div>
 <div id="mute" class="box" title="sound on/off (M)">♪ on</div>
 <div id="dexBtn" class="box" title="pet book (C)">📖 pets</div>
+<button id="friendBtn" class="box" type="button" aria-pressed="false" title="Point towards a friend you have not met yet">🧭 find friends</button>
 <div id="help">WASD / arrows: walk · Shift: run · C: pet book<br />E / Space: say hi, give treats &amp; house friends<br />click or tap: walk there · scroll: zoom</div>
-<div id="homeArrow"><div class="badge">🏠<div class="orbit"><div class="tip"></div></div></div><div class="dist"></div></div>
+<div id="homeArrow"><div class="badge"><span class="icon">🏠</span><div class="orbit"><div class="tip"></div></div></div><div class="dist"></div></div>
 <div id="dex"><div class="panel box">
   <div class="head"><span>📖 pet book <small id="dexCount"></small></span><span id="dexClose" class="close" title="close (C / Esc)">✕</span></div>
   <div class="sub">befriend a critter to fill its page · grey shapes are still out there somewhere on the planet</div>
@@ -107,7 +110,8 @@
 <div id="prompt" class="box"></div>
 <div id="start">
   <h1>larp friends</h1>
-  <p>a game about larping touching grass and playing with animals</p>
+  <p>a little world where you can larp touching grass to your heart's content ✿</p>
+  <div class="keys">go touch some real grass later pls.</div>
   <div class="go box">click or press any key</div>
 </div>
 <div id="error" class="box">Could not load three.js r145.<br />Please check your internet connection and reload.</div>
@@ -1249,7 +1253,8 @@ function makeSign(icon, label, bg, w = 128, h = 128) {
   do x.font = 'bold ' + fs + 'px sans-serif'; while (x.measureText(label).width > maxW && --fs > 9);
   x.fillText(label, wide ? (w + h * 1.1 - 8) / 2 : w / 2, h * (wide ? 0.54 : 0.8));
   const t = new THREE.CanvasTexture(cv);
-  t.magFilter = THREE.LinearFilter;
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.generateMipmaps = false;
   if (linearWorkflow) t.encoding = THREE.sRGBEncoding;
   return t;
 }
@@ -1620,7 +1625,7 @@ const P = (function buildPlayer() {
   scene.add(root);
   return {
     root, body, head, legs, arms, eyes, pos: root.position, vel: V3(), heading: Math.PI, speed: 0, walkPhase: 0,
-    blinkT: 2, action: null, faceTarget: null, moveTarget: null, pendingInteract: null, pendingHouse: null,
+    blinkT: 2, action: null, faceTarget: null, moveTarget: null, pendingInteract: null, pendingHouse: null, pendingDoor: false,
   };
 })();
 
@@ -1650,11 +1655,11 @@ function updatePlayer(dt, t) {
   if (keys.KeyD || keys.ArrowRight) ix += 1;
   if (dexOpen) ix = iz = 0;
   const running = keys.ShiftLeft || keys.ShiftRight;
-  if (ix || iz) { P.moveTarget = null; P.pendingInteract = null; P.pendingHouse = null; }
+  if (ix || iz) { P.moveTarget = null; P.pendingInteract = null; P.pendingHouse = null; P.pendingDoor = false; }
   else if (P.moveTarget) {
     if (P.pendingInteract) P.moveTarget.copy(P.pendingInteract.pos);
     const dx = P.moveTarget.x - pos.x, dz = P.moveTarget.z - pos.z, d = Math.hypot(dx, dz);
-    const stop = P.pendingInteract ? INTERACT_R * 0.6 + P.pendingInteract.radius : (P.pendingHouse ? 0.5 : 0.12);
+    const stop = P.pendingInteract ? INTERACT_R * 0.6 + P.pendingInteract.radius : (P.pendingHouse || P.pendingDoor ? 0.5 : 0.12);
     if (d > stop) { ix = dx / d; iz = dz / d; } else P.moveTarget = null;
   }
   const len = Math.hypot(ix, iz), max = running ? RUN : WALK;
@@ -1672,6 +1677,10 @@ function updatePlayer(dt, t) {
       P.pendingInteract = null; P.moveTarget = null;
       interact(a);
     }
+  }
+  if (P.pendingDoor && !P.moveTarget) {
+    P.pendingDoor = false;
+    if (atFriendDoor()) settlePals();
   }
   if (P.pendingHouse && !P.moveTarget) {
     const k = P.pendingHouse; P.pendingHouse = null;
@@ -2460,6 +2469,7 @@ function updateHomeCopy() {
     a.pos.x += dx; a.pos.z += dz;
     a.home.x += dx; a.home.z += dz;
     a.target.x += dx; a.target.z += dz;
+    if (a.route) for (const p of a.route) { p.x += dx; p.z += dz; }
   }
   homeOff.x = ox;
   homeOff.z = oz;
@@ -2517,6 +2527,7 @@ function pickWander(a) {
 function startJump(a, j) { a.jump = Object.assign({ t: 0, apex: false, air: 0.4, h: 0.3 }, j); }
 
 function updateAnimal(a, dt, t) {
+  if (a.human) { updatePal(a, dt, t); return; }
   const toP = Math.hypot(P.pos.x - a.pos.x, P.pos.z - a.pos.z);
   if (toP > 70 && a.mode !== 'follow') { a.root.visible = false; return; }   // skip animals far behind the fog
   a.root.visible = true;
@@ -2705,6 +2716,7 @@ function nearestAnimal() {
 let activeNook = null;
 function interact(a) {
   if (!a || !started) return;
+  if (a.human) { talkToPal(a); return; }
   if (a.mode === 'resident') giveTreat(a);      // residents just get a happy treat
   else if (!a.friend) befriend(a);
   else giveTreat(a);
@@ -2781,6 +2793,7 @@ function houseOne(nook) {
 function doAction() {
   if (!started) return;
   if (activeNook && matchingFollower(activeNook.kind)) { houseOne(activeNook); return; }
+  if (palsFollowing().length && atFriendDoor()) { settlePals(); return; }
   interact(nearestAnimal());
 }
 const flying = [];
@@ -2832,6 +2845,375 @@ function eat(a) {
 
 
 /* =========================================================================
+   Easter egg: three friends hanging out somewhere on the little planet.
+   Vito waits by the windmill, Laras under the wishing tree, Cenna by the hot-air balloon.
+   Talk to them and they tag along; lead them to the animal house's front door and they stay in the village.
+   ========================================================================= */
+const FRIEND_DEFS = [
+  { name: 'Vitoes', at: [79.5, 37.5], pitch: 0.85, bob: true,
+    lines: ['DU DU DU DU, MAX VERSTAPPEN!', 'Yo, where are we going?', 'Man, my car broke down.'],
+    look: { skin: 0xe9c4a2, hair: 0x251d24, top: 0xe2a446, under: 0xf4e2c6, hairStyle: 'curly', glasses: true, headphones: true } },
+  { name: 'Laras (mega larper)', at: [146, 146.5], pitch: 1.3,
+    lines: ['Can I bang ur mom.', 'Where the twinks at.', '*larps the friendship*', "*larp activities*", "I love larping"],
+    look: { skin: 0xfff0e8, hair: 0x2e2228, top: 0xf6afbe, under: 0x2b2631, hairStyle: 'long', plaid: true, necklace: true, bracelet: true } },
+  { name: 'Cenna', at: [123.5, -30.5], pitch: 1.0,
+    lines: ['YOO WAZZUP DUDE!', 'Wazzuh twin!'],
+    look: { skin: 0xffeee4, hair: 0x2a2128, top: 0x84ad8e, under: 0xfffaf3, hairStyle: 'messy', plaid: true, bag: true } },
+];
+const FRIEND_DOOR = { x: 0, z: 4.6 };          // village-local spot on the welcome mat
+const gHairCap = () => GEO('hairCap', () => new THREE.SphereGeometry(1, 12, 6, 0, TAU, 0, Math.PI * 0.52));
+const gHairBack = () => GEO('hairBack', () => new THREE.SphereGeometry(1, 12, 6, Math.PI, Math.PI, Math.PI * 0.42, Math.PI * 0.42));
+
+// a little plaid pattern for the open shirts (drawn once per colour)
+const plaidTexCache = new Map();
+function plaidTex(base) {
+  let t = plaidTexCache.get(base);
+  if (t) return t;
+  const cv = document.createElement('canvas');
+  cv.width = 128; cv.height = 32;
+  const x = cv.getContext('2d'), hex = (c) => '#' + c.toString(16).padStart(6, '0');
+  x.fillStyle = hex(base); x.fillRect(0, 0, 128, 32);
+  x.fillStyle = hex(shade(base, -0.16));
+  for (let i = 0; i < 8; i++) x.fillRect(i * 16 + 5, 0, 5, 32);
+  for (let j = 0; j < 2; j++) x.fillRect(0, j * 16 + 5, 128, 5);
+  x.fillStyle = hex(shade(base, -0.3));
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) x.fillRect(i * 16 + 5, j * 16 + 5, 5, 5);
+  x.fillStyle = hex(shade(base, 0.28));
+  for (let i = 0; i < 8; i++) x.fillRect(i * 16 + 13, 0, 1, 32);
+  for (let j = 0; j < 2; j++) x.fillRect(0, j * 16 + 13, 128, 1);
+  t = new THREE.CanvasTexture(cv);
+  t.magFilter = THREE.NearestFilter;
+  if (linearWorkflow) t.encoding = THREE.sRGBEncoding;
+  plaidTexCache.set(base, t);
+  return t;
+}
+// same chibi build as the player (legs, shorts, torso, arms, big head), dressed per friend
+function buildFriendModel(L) {
+  const root = new THREE.Group(), body = new THREE.Group();
+  root.add(body);
+  const legs = [], arms = [], SHORT = 0x2b2733;
+  const shirt = L.plaid ? new THREE.MeshStandardMaterial({ map: plaidTex(L.top), flatShading: true, roughness: 0.95, metalness: 0 }) : L.top;
+  for (const sx of [-1, 1]) {
+    const hip = new THREE.Group();
+    hip.position.set(sx * 0.085, 0.27, 0);
+    body.add(hip);
+    part(hip, gCyl(1, 0.9, 6), L.skin, [0, -0.1, 0], [0.055, 0.2, 0.055], SO);
+    part(hip, gSphere(7, 5), SHOE, [0, -0.205, 0.025], [0.075, 0.055, 0.105], SO);
+    legs.push(hip);
+  }
+  part(body, gCyl(0.95, 1, 8), SHORT, [0, 0.29, 0], [0.185, 0.12, 0.165], SO);
+  part(body, gCyl(0.8, 1, 8), shirt, [0, 0.44, 0], [0.17, 0.24, 0.15], SO);
+  part(body, gBox(), L.under, [0, 0.435, 0.128], [0.085, 0.225, 0.04], { rot: [-0.125, 0, 0] });   // what shows under the open shirt
+  if (L.necklace) {
+    part(body, gRing(0.05), 0xffd36b, [0, 0.54, 0.03], 0.12, { rot: [Math.PI / 2 + 0.4, 0, 0] });
+    part(body, gOcta(), 0xffd36b, [0, 0.475, 0.158], [0.024, 0.024, 0.012], { ol: 0.006 });
+  }
+  if (L.bag) {
+    part(body, gBox(), 0x9a6a50, [0, 0.44, 0.14], [0.026, 0.3, 0.026], { rot: [-0.12, 0, -0.62] });
+    part(body, gBox(), 0xb07a52, [-0.185, 0.33, 0.05], [0.05, 0.11, 0.12], SO);
+  }
+  if (L.headphones) {
+    part(body, gRing(0.13), 0x2a2530, [0, 0.57, -0.02], 0.145, { ol: 0.01, rot: [Math.PI / 2 + 0.35, 0, 0] });
+    for (const sx of [-1, 1]) part(body, gCyl(1, 1, 10), 0x2f2a36, [sx * 0.125, 0.555, 0.075], [0.048, 0.03, 0.048], { ol: 0.01, rot: [Math.PI / 2, sx * 0.55, 0, 'YXZ'] });
+  }
+  for (const sx of [-1, 1]) {
+    const sh = new THREE.Group();
+    sh.position.set(sx * 0.18, 0.53, 0);
+    body.add(sh);
+    part(sh, gSphere(6, 4), shirt, [0, -0.02, 0], [0.07, 0.074, 0.07], SO);
+    part(sh, gCyl(1, 0.95, 6), shirt, [0, -0.075, 0], [0.056, 0.09, 0.056], SO);          // short sleeve
+    part(sh, gCyl(1, 0.9, 6), L.skin, [0, -0.13, 0], [0.042, 0.12, 0.042], SO);
+    part(sh, gSphere(6, 4), L.skin, [0, -0.2, 0], 0.05, SO);
+    if (L.bracelet && sx < 0) part(sh, gRing(0.25), 0xffd36b, [0, -0.165, 0], 0.048, { rot: [Math.PI / 2, 0, 0] });
+    sh.userData.side = sx;
+    arms.push(sh);
+  }
+  const head = new THREE.Group();
+  head.position.set(0, 0.545, 0);
+  body.add(head);
+  const HR = 0.31, hc = [0, HR, 0], hr = [HR, HR * 0.95, HR * 0.95], H = L.hair, hairMat = M(H, { side: THREE.DoubleSide });
+  part(head, gSphere(10, 8), L.skin, hc, hr, SO);
+  const cap = part(head, gHairCap(), H, [0, HR + 0.01, -0.012], [HR * 1.09, HR * 1.07, HR * 1.07], { shadow: true, ol: true, rot: [-0.3, 0, 0] });
+  cap.material = hairMat;
+  const onHead = (dir, out) => { const { p } = ellPoint(hr, dir, -out); return [p.x, HR + p.y, p.z]; };
+  const bang = (d, s, tilt, out = 0.06) => part(head, gPyr(), H, onHead(d, out).map((v, i) => v - (i === 1 ? 0.02 : 0)), s, { ol: 0.015, rot: [Math.PI - 0.15, 0, tilt] });
+  if (L.hairStyle === 'curly') {
+    // a big soft cloud of curls
+    for (let ring = 0; ring < 5; ring++) {
+      const el = 1.35 - ring * 0.42, n = [6, 11, 13, 13, 12][ring];
+      for (let i = 0; i < n; i++) {
+        const az = (i + (ring % 2) * 0.5) / n * TAU, dir = [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)];
+        if (dir[2] > 0.45 && dir[1] < 0.55) continue;                       // keep the face clear
+        if (ring === 4 && dir[2] > -0.15) continue;                         // lowest curls only at the back
+        part(head, gIco(0), H, onHead(dir, 0.1), 0.1 + (i % 3) * 0.012, { ol: 0.012, rot: [i, ring, 0] });
+      }
+    }
+    for (let i = 0; i < 6; i++) { const x = -0.55 + i * 0.22; part(head, gIco(0), H, onHead([x, 0.62, 0.68], 0.05), 0.085, { ol: 0.012, rot: [i, 0, i] }); }
+  } else {
+    part(head, gHairBack(), hairMat, [0, HR, -0.01], [HR * 1.08, HR * 1.04, HR * 1.07], SO);
+  }
+  if (L.hairStyle === 'long') {
+    // curtain bangs parted in the middle, falling to shoulder length at the sides and back
+    for (const sx of [-1, 1]) {
+      bang([sx * 0.2, 0.37, 0.92], [0.11, 0.14, 0.05], -sx * 0.8);
+      bang([sx * 0.44, 0.3, 0.84], [0.1, 0.17, 0.05], -sx * 0.45);
+      bang([sx * 0.66, 0.2, 0.7], [0.075, 0.2, 0.05], -sx * 0.15);
+      part(head, gSphere(7, 5), H, [sx * 0.29, HR * 0.55, 0.02], [0.085, 0.2, 0.16], { shadow: true, ol: 0.015, rot: [0.1, 0, sx * 0.12] });
+      part(head, gSphere(6, 4), H, [sx * 0.27, HR * 0.08, -0.03], [0.09, 0.08, 0.13], { ol: 0.012, rot: [0, 0, sx * 0.4] });
+    }
+    part(head, gSphere(8, 6), H, [0, HR * 0.4, -0.17], [0.27, 0.24, 0.15], { shadow: true, ol: 0.015 });
+  } else if (L.hairStyle === 'messy') {
+    // shaggy fringe that falls over the forehead, plus a few tufts sticking out
+    const fr = [[-0.66, 0.24, 0.72, 0.25], [-0.44, 0.3, 0.84, 0.35], [-0.2, 0.33, 0.92, 0.1], [0.05, 0.34, 0.94, -0.15],
+      [0.3, 0.32, 0.9, -0.3], [0.52, 0.28, 0.8, -0.2], [0.7, 0.2, 0.66, -0.4]];
+    for (const b of fr) bang([b[0], b[1], b[2]], [0.085, 0.16, 0.05], b[3]);
+    for (const [x, y, z, rz] of [[0.05, 2.06, -0.02, -0.5], [-0.27, 1.72, -0.1, 1.1], [0.27, 1.7, -0.12, -1.0], [0, 1.6, -0.3, 0]])
+      part(head, gCone(4), H, [x, HR * y, z], [0.055, 0.13, 0.055], { ol: 0.012, rot: [-0.5, 0, rz] });
+    for (const sx of [-1, 1]) part(head, gSphere(6, 4), H, [sx * 0.3, HR * 0.75, 0.0], [0.07, 0.13, 0.12], { ol: 0.012 });
+  }
+  const eyes = addEyes(head, hc, hr, [[-0.34, -0.1, 1], [0.34, -0.1, 1]], [0.042, 0.062, 0.022]);
+  for (const sx of [-1, 1]) stick(head, hc, hr, [sx * 0.62, -0.3, 0.74], gSphere(6, 4), BLUSH, [0.055, 0.03, 0.012], 0.01);
+  if (L.glasses) {
+    for (const sx of [-1, 1]) {
+      const { p } = ellPoint(hr, [sx * 0.34, -0.1, 1], -0.02);
+      part(head, gRing(0.1), 0xb89a8a, [p.x, HR + p.y, p.z + 0.01], [0.075, 0.075, 0.1], { rot: [0, sx * 0.33, 0] });
+      const { p: q } = ellPoint(hr, [sx * 0.92, -0.05, 0.4], -0.01);
+      part(head, gBox(), 0xb89a8a, [q.x, HR + q.y, q.z - 0.06], [0.012, 0.012, 0.2], { rot: [0, sx * 0.5, 0] });
+    }
+    part(head, gBox(), 0xb89a8a, [0, HR - 0.028, HR * 0.95 + 0.012], [0.07, 0.012, 0.012]);
+  }
+  bakeGroup(root);
+  return { root, body, head, legs, arms, eyes };
+}
+
+const pals = [];
+let palsMet = 0;
+function spawnFriends() {
+  for (const d of FRIEND_DEFS) {
+    const m = buildFriendModel(d.look);
+    const f = Object.assign(m, {
+      human: true, name: d.name, lines: d.lines, lastLine: -1, pitch: d.pitch, met: false,
+      sp: { kind: 'human', size: 1, name: 'pal:' + d.name }, topY: 1.22, radius: 0.3,
+      pos: m.root.position, vel: V3(), heading: 0, speed: 0, walkPhase: Math.random() * 6, blinkT: rr(1, 4),
+      mode: 'idle', friend: false, homeBound: false, react: 0, jump: null, cooldown: 0, hop: 0,
+      spot: { x: d.at[0], z: d.at[1] }, copy: { x: 0, z: 0 }, home: V3(), target: V3(), moving: false, timer: rr(1, 3), followDist: 1,
+      bob: !!d.bob, waveT: 0, waveCd: rr(0.5, 2), greeted: false, route: null, routeLen: 0,
+    });
+    f.pos.set(d.at[0], 0, d.at[1]);
+    f.heading = Math.atan2(HOME.x - d.at[0], HOME.z - d.at[1]);
+    scene.add(f.root);
+    animals.push(f);           // shares collisions, prompts, bubbles and the follow line with the critters
+    pals.push(f);
+  }
+}
+function palVoice(f) {
+  for (let i = 0; i < 4; i++) tone((300 + Math.random() * 120) * f.pitch, (260 + Math.random() * 160) * f.pitch, 0.06, 'triangle', 0.04, i * 0.085);
+}
+function nextLine(f) {
+  let i = Math.floor(Math.random() * f.lines.length);
+  if (f.lines.length > 1 && i === f.lastLine) i = (i + 1) % f.lines.length;
+  f.lastLine = i;
+  return f.lines[i];
+}
+function talkToPal(f) {
+  if (f.cooldown > 0) return;
+  f.cooldown = 0.6;
+  f.react = 0.6;
+  f.hop = 0.35;
+  P.action = { type: 'wave', t: 0, dur: 0.9 };
+  P.faceTarget = f;
+  palVoice(f);
+  let text = nextLine(f);
+  if (!f.met) {
+    f.met = true;
+    palsMet++;
+    SFX.befriend();
+    burst(headWorld(f), 8, 'spark', { spread: 1.6, up: 0.6, life: 0.7 });
+    if (palsMet === FRIEND_DEFS.length) { text += '\n(you found the whole squad ✿)'; later(0.4, () => SFX.yay()); }
+  }
+  if (!f.friend) {                                  // anywhere but already following: come along
+    f.friend = true;
+    f.mode = 'follow';
+    f.moving = false;
+    f.route = null;
+    const last = followers[followers.length - 1];
+    f.followDist = last ? last.followDist + last.radius + f.radius + 0.3 : PLAYER_R + f.radius + 0.55;
+    followers.push(f);
+    emote(f, '!');
+  }
+  say(f.name, text, 3.6);
+  updateHUD();
+}
+function palsFollowing() { return followers.filter((a) => a.human); }
+function atFriendDoor() {
+  return Math.hypot(wrapD(P.pos.x - HOME.x - FRIEND_DOOR.x), wrapD(P.pos.z - HOME.z - FRIEND_DOOR.z)) < 1.7;
+}
+function settlePals() {
+  const list = palsFollowing();
+  if (!list.length) return;
+  for (const f of list) {
+    followers.splice(followers.indexOf(f), 1);
+    f.friend = false;
+    f.mode = 'village';
+    f.homeBound = true;                             // travels with the village around the planet
+    f.home.set(HOME.x + homeOff.x, 0, HOME.z + homeOff.z);
+    f.moving = false;
+    f.route = null;
+    f.timer = rr(0.3, 1.5);
+    f.hop = 0.35;
+    emote(f, '♥');
+  }
+  reflowFollowers();
+  SFX.befriend();
+  const names = list.map((f) => f.name);
+  const who = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  say('', `${who} ${names.length === 1 ? 'is' : 'are'} gonna hang out in the village ♥\n(say hi again any time to bring them along)`, 3.8);
+  updateHUD();
+}
+// Settled friends stroll the paths and garden inside the fence. The booth ring has walls, so they walk
+// round it on the ring path and only cross it through the gap by the front door.
+const RING_WALK = RING_R + 0.15, RING_IN = HOUSE_R0 + 1.25;
+function segClear(ax, az, bx, bz, r) {         // does segment a-b (village-local) stay at least r from the centre?
+  const vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz;
+  const t = L2 > 0 ? clamp(-(ax * vx + az * vz) / L2, 0, 1) : 0;
+  return Math.hypot(ax + vx * t, az + vz * t) >= r;
+}
+function planVillageRoute(f, lx, lz) {
+  const ox = HOME.x + homeOff.x, oz = HOME.z + homeOff.z, inner = (x, z) => Math.hypot(x, z) < RING_IN;
+  const route = [];
+  let cx = f.pos.x - ox, cz = f.pos.z - oz;
+  const to = (bx, bz) => { route.push([bx, bz]); cx = bx; cz = bz; };
+  // walk to b, but if the straight line would cut through the middle, follow a circle of radius R round it instead
+  const leg = (bx, bz, R, clearR) => {
+    if (!segClear(cx, cz, bx, bz, clearR)) {
+      const a0 = Math.atan2(cx, cz), da = angWrap(Math.atan2(bx, bz) - a0), n = Math.max(1, Math.ceil(Math.abs(da) / 0.45));
+      for (let i = 0; i <= n; i++) { const a = a0 + da * i / n; route.push([Math.sin(a) * R, Math.cos(a) * R]); }
+    }
+    to(bx, bz);
+  };
+  const outerLeg = (x, z) => leg(x, z, RING_WALK, RING_WALK - 0.35);     // round the booth ring
+  const innerLeg = (x, z) => leg(x, z, 5.1, 4.1);                         // round the cottage
+  const GAP_IN = [0, HOUSE_R0 - 0.9], GAP_OUT = [0, RING_WALK], cIn = inner(cx, cz), tIn = inner(lx, lz);
+  if (cIn && !tIn) { innerLeg(GAP_IN[0], GAP_IN[1]); to(GAP_OUT[0], GAP_OUT[1]); }        // out through the door gap
+  else if (!cIn && tIn) { outerLeg(GAP_OUT[0], GAP_OUT[1]); to(GAP_IN[0], GAP_IN[1]); }   // in through the door gap
+  if (tIn) innerLeg(lx, lz); else outerLeg(lx, lz);
+  f.route = route.map(([x, z]) => V3(x + ox, 0, z + oz));
+  let len = 0, px = f.pos.x, pz = f.pos.z;
+  for (const p of f.route) { len += Math.hypot(p.x - px, p.z - pz); px = p.x; pz = p.z; }
+  return len;
+}
+function routeBlocked(f) {
+  const pad = f.radius * 0.7 + 0.05;
+  let px = f.pos.x, pz = f.pos.z, first = true;
+  for (const q of f.route) {
+    const vx = q.x - px, vz = q.z - pz, L2 = vx * vx + vz * vz;
+    for (const o of obstacles) {
+      const ox = wrapD(o.x - px), oz = wrapD(o.z - pz);
+      if (Math.abs(ox) > 40 || Math.abs(oz) > 40) continue;
+      if (first && Math.hypot(ox, oz) < o.r + pad) continue;        // already brushing it: walking away is fine
+      const t = L2 > 0 ? clamp((ox * vx + oz * vz) / L2, 0, 1) : 0;
+      if (Math.hypot(ox - vx * t, oz - vz * t) < o.r + pad) return true;
+    }
+    px = q.x; pz = q.z; first = false;
+  }
+  return false;
+}
+function pickVillageSpot(f) {
+  const roll = rand();
+  for (let k = 0; k < 16; k++) {
+    let x, z;
+    if (roll < 0.15) { x = FRIEND_DOOR.x + rr(-0.9, 0.9); z = FRIEND_DOOR.z + rr(-0.2, 0.5); }        // hang out on the porch
+    else if (roll < 0.35) { const a = rand() * TAU; x = Math.sin(a) * RING_WALK; z = Math.cos(a) * RING_WALK; }   // look at the booths
+    else { const a = rand() * TAU, r = rr(RING_WALK + 0.6, FENCE_R - 2.2); x = Math.sin(a) * r; z = Math.cos(a) * r; }
+    const wx = HOME.x + homeOff.x + x, wz = HOME.z + homeOff.z + z;
+    if (!isFree(wx, wz, 0.6) || inPicnic(wx, wz, 0.4)) continue;
+    f.routeLen = planVillageRoute(f, x, z);
+    if (!routeBlocked(f)) return true;
+  }
+  f.route = null;
+  return false;
+}
+function updatePal(f, dt, t) {
+  const toP = Math.hypot(P.pos.x - f.pos.x, P.pos.z - f.pos.z);
+  f.cooldown = Math.max(0, f.cooldown - dt);
+  if (f.react > 0) f.react -= dt;
+  if (f.mode === 'idle') {
+    // waiting at their spot: stand on whichever copy of the planet is nearest the player
+    const ox = WORLD * Math.round((P.pos.x - f.spot.x) / WORLD), oz = WORLD * Math.round((P.pos.z - f.spot.z) / WORLD);
+    if (ox !== f.copy.x || oz !== f.copy.z) { f.pos.x += ox - f.copy.x; f.pos.z += oz - f.copy.z; f.copy.x = ox; f.copy.z = oz; }
+  }
+  f.root.visible = toP < 75 || f.friend;
+  if (!f.root.visible) return;
+  if (!f.met && started && toP < 7) {                // not met yet: wave when you come close so you notice them
+    f.waveCd -= dt;
+    if (f.waveCd <= 0) {
+      f.waveT = 1.3; f.waveCd = rr(3.5, 5.5);
+      if (!f.greeted) { f.greeted = true; emote(f, '👋'); }
+    }
+  }
+  f.waveT = Math.max(0, f.waveT - dt);
+  let tx = null, tz = null, max = 1.4, arrive = 0.15;
+  if (f.friend) {
+    const tp = trailPoint(f.followDist);
+    tx = tp.x; tz = tp.z; max = RUN * 1.15; arrive = 0.06;
+  } else if (f.mode === 'village' && f.react <= 0) {
+    f.timer -= dt;
+    if (f.moving && f.route && f.route.length) {
+      if (started && toP < 1.5) f.timer = Math.max(f.timer, 1.2);       // pause for a chat when you walk up
+      else {
+        const wp = f.route[0];
+        tx = wp.x; tz = wp.z;
+        if (Math.hypot(tx - f.pos.x, tz - f.pos.z) < (f.route.length > 1 ? 0.45 : 0.25)) f.route.shift();
+        if (!f.route.length || f.timer <= 0) { f.moving = false; f.route = null; f.timer = rr(2.5, 7); tx = null; }
+      }
+    } else if (f.timer <= 0) {
+      f.moving = pickVillageSpot(f);
+      f.timer = f.moving ? f.routeLen / 1.4 * 1.5 + 4 : 1;      // give up on a route that takes far too long
+    }
+  }
+  let dvx = 0, dvz = 0;
+  if (tx !== null) {
+    const dx = tx - f.pos.x, dz = tz - f.pos.z, d = Math.hypot(dx, dz);
+    if (d > arrive) { const s = f.friend ? Math.min(max, d * 4) : max; dvx = dx / d * s; dvz = dz / d * s; }
+  }
+  f.vel.x = damp(f.vel.x, dvx, 9, dt);
+  f.vel.z = damp(f.vel.z, dvz, 9, dt);
+  f.pos.x += f.vel.x * dt;
+  f.pos.z += f.vel.z * dt;
+  f.speed = Math.hypot(f.vel.x, f.vel.z);
+  let want = null;
+  if (f.speed > 0.15) want = Math.atan2(f.vel.x, f.vel.z);
+  else if (started && toP < (f.met ? 4 : 7)) want = Math.atan2(P.pos.x - f.pos.x, P.pos.z - f.pos.z);
+  if (want !== null) f.heading = angleLerp(f.heading, want, 1 - Math.exp(-dt * 8));
+  f.root.rotation.y = f.heading;
+  // walk cycle, idle breathing, a little hop when you talk, blinking
+  const sp = Math.min(f.speed / WALK, 1.25);
+  f.walkPhase += dt * (5 + f.speed * 2.4);
+  const sw = Math.sin(f.walkPhase) * 0.8 * sp;
+  f.legs[0].rotation.x = sw;
+  f.legs[1].rotation.x = -sw;
+  f.arms[0].rotation.x = -sw * 0.85;
+  f.arms[1].rotation.x = sw * 0.85;
+  f.hop = Math.max(0, f.hop - dt);
+  const hop = f.hop > 0 ? Math.sin(f.hop / 0.35 * Math.PI) * 0.22 : 0;
+  f.body.position.y = Math.abs(Math.sin(f.walkPhase)) * 0.055 * sp + hop;
+  f.body.rotation.x = 0.1 * sp;
+  f.body.scale.y = 1 + Math.sin(t * 2.3 + f.pitch * 5) * 0.012 * (1 - sp);
+  f.head.rotation.z = Math.sin(f.walkPhase) * 0.05 * sp + (sp < 0.1 ? Math.sin(t * 0.9 + f.pitch * 3) * 0.06 : 0);
+  f.head.rotation.x = f.bob && sp < 0.1 ? Math.max(0, Math.sin(t * 6.5)) * 0.08 : 0;
+  f.arms.forEach((a) => { a.rotation.z = a.userData.side * (0.12 + (f.hop > 0 ? 0.9 : 0)); });
+  if (f.waveT > 0) {
+    const k = Math.min(1, f.waveT / 0.2, (1.3 - f.waveT) / 0.2);
+    f.arms[1].rotation.z = lerp(0.12, 2.5 + Math.sin(t * 16) * 0.35, k);
+    f.arms[1].rotation.x = lerp(f.arms[1].rotation.x, -0.2, k);
+  }
+  f.blinkT -= dt;
+  const closed = f.blinkT < 0.11;
+  if (f.blinkT < 0) f.blinkT = rr(2, 5);
+  f.eyes.forEach((e) => { e.scale.y = e.userData.sy * (closed ? 0.15 : 1); });
+}
+
+/* =========================================================================
    UI: prompt, speech bubbles, OMORI-style dialog box, HUD
    ========================================================================= */
 const _v = V3();
@@ -2864,6 +3246,19 @@ function updatePrompt(t) {
     promptEl.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`;
     return;
   }
+  if (started && palsFollowing().length && atFriendDoor()) {    // the front door: friends can stay in the village
+    target = null;
+    ringMesh.visible = true;
+    ringMesh.position.set(HOME.x + FRIEND_DOOR.x + homeOff.x, 0.1, HOME.z + FRIEND_DOOR.z + homeOff.z);
+    ringMesh.scale.setScalar(0.9 * (1 + Math.sin(t * 5) * 0.05));
+    const html = '<b>E</b>🏠 let friends hang out here';
+    if (html !== promptHtml) { promptEl.innerHTML = html; promptHtml = html; }
+    promptEl.classList.remove('hint');
+    const s = toScreen(V3(HOME.x + homeOff.x, 2.9, HOME.z + 3.4 + homeOff.z));
+    promptEl.style.display = s.visible ? 'block' : 'none';
+    promptEl.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`;
+    return;
+  }
   target = started ? nearestAnimal() : null;
   const hide = !target || target.react > 0 || target.jump || flying.some((f) => f.a === target);
   ringMesh.visible = !!target;
@@ -2873,7 +3268,8 @@ function updatePrompt(t) {
   }
   if (hide) { promptEl.style.display = 'none'; return; }
   promptEl.classList.remove('hint');
-  const act = target.mode === 'resident' ? `pet ${target.name}` : target.friend ? `give ${TREATS[target.kind.treat].emoji}` : `say hi to ${target.name}`;
+  const act = target.human ? (target.friend ? `talk to ${target.name}` : target.mode === 'village' ? `hang out with ${target.name}` : `say hi to ${target.name}`)
+    : target.mode === 'resident' ? `pet ${target.name}` : target.friend ? `give ${TREATS[target.kind.treat].emoji}` : `say hi to ${target.name}`;
   const html = `<b>E</b>${act}`;
   if (html !== promptHtml) { promptEl.innerHTML = html; promptHtml = html; }
   const s = toScreen(headWorld(target, 0.1));
@@ -3045,7 +3441,7 @@ function toggleDex(open) {
     buildDex();
     refreshDex();
     for (const k in keys) keys[k] = false;
-    P.moveTarget = null; P.pendingInteract = null; P.pendingHouse = null;
+    P.moveTarget = null; P.pendingInteract = null; P.pendingHouse = null; P.pendingDoor = false;
   }
 }
 function updateDexThumbs() {
@@ -3059,16 +3455,42 @@ document.getElementById('dexClose').addEventListener('pointerdown', (e) => { e.s
 dexEl.addEventListener('pointerdown', (e) => { if (e.target === dexEl) toggleDex(false); e.stopPropagation(); });
 
 /* ---- an arrow at the screen edge pointing home whenever the animal house is out of view ---- */
-const arrowEl = document.getElementById('homeArrow'), arrowOrbit = arrowEl.querySelector('.orbit'), arrowDist = arrowEl.querySelector('.dist');
+const arrowEl = document.getElementById('homeArrow'), arrowOrbit = arrowEl.querySelector('.orbit'), arrowDist = arrowEl.querySelector('.dist'), arrowIcon = arrowEl.querySelector('.icon');
+const friendBtn = document.getElementById('friendBtn');
+let friendFinderEnabled = false;
+friendBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  e.preventDefault();
+  friendFinderEnabled = !friendFinderEnabled;
+  friendBtn.setAttribute('aria-pressed', String(friendFinderEnabled));
+  friendBtn.textContent = friendFinderEnabled ? '🧭 friends: on' : '🧭 find friends';
+  friendBtn.title = friendFinderEnabled ? 'Turn off the friend finder' : 'Point towards a friend you have not met yet';
+});
 function updateHomeArrow() {
   if (!started) { arrowEl.style.display = 'none'; return; }
-  const hx = HOME.x + homeOff.x, hz = HOME.z + homeOff.z;
-  // the cottage counts as in view if its doorstep or its roof is on screen
-  for (const [y, dz] of [[0.4, 3.2], [4.6, 0]]) {
-    _v.set(hx, y, hz + dz).project(camera);
+  let target = null, hx, hz, targetY;
+  if (friendFinderEnabled) {
+    let bestDistance = Infinity;
+    for (const f of pals) {
+      if (f.met) continue;
+      const dx = wrapD(f.pos.x - P.pos.x), dz = wrapD(f.pos.z - P.pos.z), d = Math.hypot(dx, dz);
+      if (d < bestDistance) { target = f; bestDistance = d; hx = P.pos.x + dx; hz = P.pos.z + dz; }
+    }
+    if (!target) { arrowEl.style.display = 'none'; return; }
+    targetY = target.pos.y + target.topY * 0.6;
+    _v.set(hx, targetY, hz).project(camera);
     if (_v.z < 1 && Math.abs(_v.x) < 0.97 && Math.abs(_v.y) < 0.97) { arrowEl.style.display = 'none'; return; }
+  } else {
+    hx = HOME.x + homeOff.x;
+    hz = HOME.z + homeOff.z;
+    targetY = 2.4;
+    // The cottage counts as in view if its doorstep or its roof is on screen.
+    for (const [y, dz] of [[0.4, 3.2], [4.6, 0]]) {
+      _v.set(hx, y, hz + dz).project(camera);
+      if (_v.z < 1 && Math.abs(_v.x) < 0.97 && Math.abs(_v.y) < 0.97) { arrowEl.style.display = 'none'; return; }
+    }
   }
-  _v.set(hx, 2.4, hz).project(camera);
+  _v.set(hx, targetY, hz).project(camera);
   const inFront = _v.z < 1;
   let dx = inFront ? _v.x : hx - P.pos.x, dy = inFront ? _v.y : -(hz - P.pos.z);
   const L = Math.hypot(dx, dy) || 1;
@@ -3082,7 +3504,9 @@ function updateHomeArrow() {
   arrowEl.style.display = 'block';
   arrowEl.style.transform = `translate(${(cx + dx * k).toFixed(1)}px, ${(cy - dy * k).toFixed(1)}px) translate(-50%, -50%)`;
   arrowOrbit.style.transform = `rotate(${Math.atan2(dx, dy).toFixed(3)}rad)`;
-  arrowDist.textContent = Math.round(Math.hypot(hx - P.pos.x, hz - P.pos.z)) + ' steps';
+  arrowIcon.textContent = friendFinderEnabled ? '👋' : '🏠';
+  const distance = Math.round(Math.hypot(hx - P.pos.x, hz - P.pos.z));
+  arrowDist.textContent = friendFinderEnabled ? `${target.name} · ${distance} steps` : `${distance} steps`;
 }
 
 /* =========================================================================
@@ -3099,7 +3523,7 @@ function startGame() {
   startEl.style.pointerEvents = 'none';
   setTimeout(() => startEl.remove(), 600);
   startMusic();
-  later(0.5, () => say('', 'What a soft, sunny day...\nThis is the animal house. Go make some friends and fill every room! ♥\n(everyone you meet goes in your pet book: tap 📖 or press C)', 5.6));
+  later(0.5, () => say('', 'Ahh what a nice day to larp...\nlets collect some animals.', 5.6));
 }
 function toggleMute() {
   muted = !muted;
@@ -3156,7 +3580,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     if (!matchingFollower(k.kind)) continue;
     const s = toScreen(V3(k.x + homeOff.x, 1.5, k.z + homeOff.z));
     if (s.visible && Math.hypot(s.x - e.clientX, s.y - e.clientY) < 55) {
-      P.pendingHouse = k; P.pendingInteract = null; P.moveTarget = V3(k.standX + homeOff.x, 0, k.standZ + homeOff.z);
+      P.pendingHouse = k; P.pendingInteract = null; P.pendingDoor = false; P.moveTarget = V3(k.standX + homeOff.x, 0, k.standZ + homeOff.z);
       return;
     }
   }
@@ -3166,10 +3590,20 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     const d = Math.hypot(s.x - e.clientX, s.y - e.clientY);
     if (s.visible && d < bd) { bd = d; best = a; }
   }
-  if (best) { P.pendingInteract = best; P.pendingHouse = null; P.moveTarget = best.pos.clone(); return; }
+  if (best) { P.pendingInteract = best; P.pendingHouse = null; P.pendingDoor = false; P.moveTarget = best.pos.clone(); return; }
+  // tapping the cottage while friends are tagging along walks you to the front door to drop them off
+  if (palsFollowing().length) {
+    const hx = HOME.x + homeOff.x, hz = HOME.z + homeOff.z;
+    const s1 = toScreen(V3(hx, 2.2, hz)), s2 = toScreen(V3(hx, 1.0, hz + 3.0)), near = (s, r) => s.visible && Math.hypot(s.x - e.clientX, s.y - e.clientY) < r;
+    if (near(s1, 105) || near(s2, 70)) {
+      P.pendingDoor = true; P.pendingHouse = null; P.pendingInteract = null;
+      P.moveTarget = V3(hx + FRIEND_DOOR.x, 0, hz + FRIEND_DOOR.z);
+      return;
+    }
+  }
   const g = groundPoint(e.clientX, e.clientY);
   if (!g) return;
-  P.pendingInteract = null;
+  P.pendingInteract = null; P.pendingHouse = null; P.pendingDoor = false;
   P.moveTarget = g;
   markerMesh.position.set(g.x, g.y + 0.06, g.z);
   markerMesh.visible = true;
@@ -3226,6 +3660,7 @@ function frame(now) {
 buildHouse();
 updateChunks(true);        // build the starting ring of meadow before the first frame
 spawnInitialAnimals();
+spawnFriends();
 updateHUD();
 updateCamera(10);
 camera.updateMatrixWorld();
@@ -3234,7 +3669,7 @@ requestAnimationFrame(frame);
 // small debug handle (handy for poking at the meadow from the console)
 window.__meadow = {
   P, animals, followers, houseNooks, chunks, interact, nearestAnimal, nearestNook, houseOne, doAction,
-  scene, camera, renderer, homeRoot, homeOff, WORLD, CHUNK, toggleDex, dexFound, obstacles,
+  scene, camera, renderer, homeRoot, homeOff, WORLD, CHUNK, toggleDex, dexFound, obstacles, pals, settlePals, atFriendDoor,
   get started() { return started; }, get dexOpen() { return dexOpen; },
   stats: () => ({ following: followers.length, housed: housedCount, treats: treatsCount, wild: animals.filter((a) => a.mode === 'wild').length, animals: animals.length, chunks: chunks.size }),
 };
